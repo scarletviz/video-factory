@@ -1,0 +1,82 @@
+name: Optimize 3D
+
+# Shrinks heavy image-to-3D exports (GLB, or OBJ in a zip) into light GLBs for real-time rendering.
+# Models come from a private repo with the read-only token; results are age-encrypted before upload,
+# so nothing readable is published.
+#
+# Needs: secret PRIVATE_READ_TOKEN (read access to the models repo), variables MODELS_REPO and AGE_RECIPIENT.
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: "Paths inside the models repo, comma-separated (e.g. models/incoming/face-model.glb)"
+        required: true
+      ratio:
+        description: "Triangle ratio to keep (0.04 = 4%)"
+        required: false
+        default: "0.04"
+
+permissions:
+  contents: read
+
+jobs:
+  optimize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check inputs
+        env:
+          FILES: ${{ inputs.files }}
+          RATIO: ${{ inputs.ratio }}
+        run: |
+          echo "$FILES" | grep -Eq '^[A-Za-z0-9._/ ,-]+$' || { echo "invalid file list"; exit 1; }
+          echo "$RATIO" | grep -Eq '^0?\.[0-9]+$' || { echo "invalid ratio"; exit 1; }
+
+      - name: Fetch private models (not logged)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MODELS_REPO }}
+          token: ${{ secrets.PRIVATE_READ_TOKEN }}
+          path: models-src
+          sparse-checkout: models/incoming
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Optimize
+        env:
+          FILES: ${{ inputs.files }}
+          RATIO: ${{ inputs.ratio }}
+        run: |
+          sudo apt-get install -y -qq age unzip >/dev/null
+          mkdir -p out work
+          IFS=',' read -ra LIST <<< "$FILES"
+          for f in "${LIST[@]}"; do
+            f="$(echo "$f" | xargs)"; src="models-src/$f"; name="$(basename "$f")"; base="${name%.*}"
+            test -f "$src" || { echo "missing: $name"; exit 1; }
+            case "$name" in
+              *.zip) rm -rf "work/$base"; unzip -q "$src" -d "work/$base"; obj=$(find "work/$base" -name '*.obj' | head -1); input="$obj" ;;
+              *.glb|*.gltf|*.obj) input="$src" ;;
+              *) echo "unsupported: $name"; exit 1 ;;
+            esac
+            npx --yes gltfpack@0.24.0 -i "$input" -o "out/$base-lite.glb" -si "$RATIO" > /dev/null 2>&1 || { echo "gltfpack failed: $name"; exit 1; }
+            echo "$name -> $base-lite.glb ($(du -h "out/$base-lite.glb" | cut -f1))"
+          done
+          rm -rf models-src work
+
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          tar -C out -cf /tmp/models.tar .
+          age -r "$AGE_RECIPIENT" -o models.tar.age /tmp/models.tar
+          rm -rf out /tmp/models.tar
+          ls -la models.tar.age
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: optimized-models
+          path: models.tar.age
+          retention-days: 3
