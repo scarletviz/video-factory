@@ -102,7 +102,7 @@ jobs:
           ID: ${{ matrix.id }}
           DURATION: ${{ inputs.duration }}
         run: |
-          sudo apt-get install -y -qq libopenblas0 age ffmpeg >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq libopenblas0 age ffmpeg >/dev/null
           mkdir -p work out
           python3 - <<'PY'
           import json, os
