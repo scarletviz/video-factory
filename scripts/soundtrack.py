@@ -233,7 +233,7 @@ def main():
         env = envelope(voice.mean(axis=1))
         # Shorts/series keep a continuous music bed under the voices (like the reference channels): lighter ducking
         steady = script.get("format") in ("series", "tale")
-        gain_db = (MUSIC_DB - 2.5 + -5.5 * env) if steady else (MUSIC_DB + DUCK_DB * env)
+        gain_db = (-7.0 - 4.0 * env) if steady else (MUSIC_DB + DUCK_DB * env)
         ramp = np.ones(n, np.float32)
         ramp[: int(0.4 * SR)] = np.linspace(0, 1, int(0.4 * SR))
         tail = int(1.8 * SR)
