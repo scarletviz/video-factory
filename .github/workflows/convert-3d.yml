@@ -39,7 +39,7 @@ jobs:
       - name: Install Blender and age
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq blender age >/dev/null
+          sudo apt-get install -y -qq blender python3-numpy age >/dev/null
           blender --version | head -1
 
       - name: Convert
