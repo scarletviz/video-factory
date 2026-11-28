@@ -1,12 +1,15 @@
-"""Music under the voice, a whoosh on each speaker change, a sound for each visual beat, and the credit lines.
+"""Soundtrack v2: voice-first mix with matched music, a curated sound kit and studio processing.
 
-Reads out/<ep>/dialogue.wav and timeline.json, episodes/<ep>/script.json, and the audio-library
-catalogue (catalog/catalog.json and catalog/sfx.json) from CATALOG_DIR. Writes:
-  out/<ep>/mix.wav       voice + ducked music + whooshes + beat sounds, normalised to -14 LUFS
-  out/<ep>/credits.txt   attribution lines for the description (CC BY needs them)
-Without a catalogue it copies the voice track as the mix, so a render never fails for lack of music.
+Reads out/<ep>/dialogue.wav and timeline.json, episodes/<ep>/script.json, and the audio library from AUDIO_DIR:
+  AUDIO_DIR/music/generated.json + files   original tracks made with ACE-Step (preferred, matched by series)
+  AUDIO_DIR/catalog/catalog.json            licensed library music (fallback)
+  AUDIO_DIR/sfx-kit/kit.json + files        curated CC0 sound kit (roles -> files)
+Writes:
+  out/<ep>/mix.wav       voice + ducked, EQ'd music + sound effects, limited and normalised to -14 LUFS
+  out/<ep>/credits.txt   credit lines for the description
+Without music it still mixes voice and effects, so a render never fails for lack of a track.
 
-Usage: python scripts/soundtrack.py <episode> [catalog_dir]
+Usage: python scripts/soundtrack.py <episode> [audio_dir]
 """
 
 import hashlib
@@ -17,152 +20,198 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+from pedalboard import Compressor, HighpassFilter, HighShelfFilter, Limiter, PeakFilter, Pedalboard
+
 ROOT = Path(__file__).resolve().parent.parent
+SR = 48000
 UA = {"User-Agent": "video-factory/1.0"}
-MOOD = {
-    "how-it-works": "tech-corporate",
-    "anime-explained": "uplifting-happy",
-    "why-is-it-like-that": "calm-ambient",
-    "games-and-gadgets": "action-epic",
-    "myth-or-fact": "comedy-quirky",
-    "versus": "action-epic",
-    "sunday-teaser": "tension-suspense",
+MOOD = {  # library fallback moods
+    "how-it-works": "tech-corporate", "anime-explained": "uplifting-happy", "why-is-it-like-that": "calm-ambient",
+    "games-and-gadgets": "action-epic", "myth-or-fact": "comedy-quirky", "versus": "action-epic",
+    "sunday-teaser": "tension-suspense", "kiko-tales": "cinematic",
 }
-MUSIC_GAIN = 0.22
-WHOOSH_GAIN = 0.45
-# Sound for each visual beat in script.beats: (sfx category, seconds after the beat appears, gain).
-# Beat timing matches scripts/compose3d.mjs: a beat appears 0.2 s into its line (hook at the line start,
-# photo at line start + "at").
+MUSIC_DB = -15.0        # music level in pauses (relative to full scale before normalisation)
+DUCK_DB = -10.0         # extra reduction while someone speaks
+SWOOSH_GAIN = 0.35
+
+# Sound for each visual beat (script.beats): (kit role, seconds after the beat appears, gain).
+# Timing matches scripts/compose3d.mjs / compose_story3d.mjs: a beat appears 0.2 s into its line
+# (hook/title at the line start, photo at line start + "at"; any beat may override with "at").
 BEAT_SFX = {
-    "hook": [("riser", 0.0, 0.35), ("impact", 1.0, 0.55)],
-    "lowerthird": [("whoosh", 0.0, 0.3)],
-    "filmreels": [("camera", 0.0, 0.4)],
-    "stage": [("whoosh", 0.0, 0.45), ("whoosh", 0.25, 0.3)],
-    "photo": [("camera", 0.0, 0.5)],
-    "tv": [("glitch", 0.0, 0.4), ("pop-click", 0.05, 0.3)],
-    "sparkles": [("ding-notification", 0.6, 0.35), ("ding-notification", 0.9, 0.25)],
-    "punch": [("impact", 0.0, 0.5)],
-    "meter": [("pop-click", 0.4, 0.35), ("pop-click", 1.0, 0.35), ("ding-notification", 2.4, 0.35)],
-    "hearts": [("pop-click", 0.0, 0.35), ("pop-click", 0.35, 0.3), ("pop-click", 0.7, 0.3)],
-    "bignumber": [("impact", 0.0, 0.5), ("ding-notification", 0.15, 0.3)],
+    "hook": [("riser", 0.0, 0.45), ("impact", 1.0, 0.7)],
+    "lowerthird": [("swoosh", 0.0, 0.4)],
+    "filmreels": [("tick", 0.0, 0.5), ("tick", 0.18, 0.4)],
+    "stage": [("curtain", 0.0, 0.7), ("chime", 0.5, 0.35)],
+    "photo": [("shutter", 0.0, 0.6), ("swoosh", 0.05, 0.25)],
+    "tv": [("tv-on", 0.0, 0.5)],
+    "sparkles": [("sparkle", 0.5, 0.55)],
+    "punch": [("impact", 0.0, 0.6)],
+    "meter": [("tick", 0.4, 0.5), ("tick", 1.0, 0.5), ("chime", 2.4, 0.45)],
+    "hearts": [("pop", 0.0, 0.6), ("pop", 0.3, 0.5), ("pop", 0.6, 0.5)],
+    "bignumber": [("impact", 0.0, 0.6), ("chime", 0.15, 0.4)],
+    # story beats
+    "title": [("sting-open", 0.0, 0.6)],
+    "magic": [("magic", 0.0, 0.55)],
+    "footsteps": [("footstep", 0.0, 0.45), ("footstep", 0.42, 0.4), ("footstep", 0.84, 0.45)],
+    "page": [("page", 0.0, 0.6)],
+    "creak": [("creak", 0.0, 0.5)],
+    "glow": [("sparkle", 0.0, 0.5)],
 }
-SFX_MAX = 1.5   # seconds kept from each effect
+
+
+def stable_pick(options, key):
+    return options[int(hashlib.sha1(key.encode()).hexdigest(), 16) % len(options)] if options else None
+
+
+def decode(path, sr=SR):
+    """Any audio file -> float32 stereo array (n, 2)."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).copy()
+
+
+def place(bus, clip, t, gain=1.0):
+    i = int(max(0, t) * SR)
+    if i >= len(bus):
+        return
+    n = min(len(clip), len(bus) - i)
+    bus[i:i + n] += clip[:n] * gain
+
+
+def envelope(x, attack=0.03, release=0.4, win=0.02):
+    """Smoothed speech envelope 0..1 from a mono signal."""
+    hop = int(win * SR)
+    frames = np.sqrt(np.mean(x[: len(x) // hop * hop].reshape(-1, hop) ** 2, axis=1))
+    frames = np.clip(frames / (np.percentile(frames, 95) + 1e-9), 0, 1)
+    out = np.zeros_like(frames)
+    a, r, v = np.exp(-win / attack), np.exp(-win / release), 0.0
+    for k, f in enumerate(frames):
+        v = a * v + (1 - a) * f if f > v else r * v + (1 - r) * f
+        out[k] = v
+    env = np.repeat(out, hop)
+    return np.pad(env, (0, max(0, len(x) - len(env))), mode="edge")[: len(x)]
 
 
 def beat_events(script, lines):
-    """(time, category, gain) for every visual beat in the script."""
     by_index = {l["index"]: l for l in lines}
     events = []
     for b in script.get("beats", []):
         line = by_index.get(b.get("line"))
         if not line or b.get("type") not in BEAT_SFX:
             continue
-        t0 = line["start"] + (0 if b["type"] == "hook" else b.get("at", 0.6) if b["type"] == "photo" else 0.2)
-        events += [(round(t0 + dt, 3), cat, gain) for cat, dt, gain in BEAT_SFX[b["type"]]]
+        default = 0 if b["type"] in ("hook", "title") else 0.6 if b["type"] == "photo" else 0.2
+        t0 = line["start"] + b.get("at", default)
+        events += [(round(t0 + dt, 3), role, gain) for role, dt, gain in BEAT_SFX[b["type"]]]
     return sorted(events)
 
 
-def pick(rows, key, prefer):
-    """Stable choice for this episode: preferred rows first, then rotate by a hash of the episode id."""
-    rows = sorted(rows, key=lambda r: (not prefer(r), r["download"]))
-    if not rows:
-        return []
-    start = int(hashlib.sha1(key.encode()).hexdigest(), 16) % len(rows)
-    return rows[start:] + rows[:start]
-
-
-def download(url, dest, min_bytes=10_000):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(dest, "wb") as f:
-        shutil.copyfileobj(r, f)
-    return dest.stat().st_size > min_bytes or dest.suffix != ".mp3"
-
-
-def first_working(candidates, dest_base, limit=5, min_bytes=10_000):
-    for row in candidates[:limit]:
-        ext = Path(row["download"].split("?")[0]).suffix or ".mp3"
-        dest = dest_base.with_suffix(ext)
-        try:
-            if download(row["download"], dest, min_bytes):
-                return row, dest
-        except Exception:
-            continue
+def music_choice(audio, series, ep, dur):
+    gen = audio / "music" / "generated.json"
+    if gen.exists():
+        tracks = [t for t in json.loads(gen.read_text()) if t.get("series") == series and t.get("approved", True)]
+        t = stable_pick(sorted(tracks, key=lambda x: x["file"]), ep)
+        if t:
+            return audio / "music" / t["file"], t.get("credit", f'Music: original track "{t["id"]}", made with ACE-Step 1.5 (MIT)')
+    cat = audio / "catalog" / "catalog.json"
+    if cat.exists():
+        rows = [r for r in json.loads(cat.read_text()).get(MOOD.get(series, "uplifting-happy"), []) if (r.get("seconds") or 0) >= dur + 3]
+        rows = sorted(rows, key=lambda r: (not (r.get("source") == "incompetech" or r.get("license") == "CC0"), r["download"]))
+        for r in (([stable_pick(rows, ep)] + rows)[:5] if rows else []):
+            dest = ROOT / "out" / ep / ("music" + (Path(r["download"].split("?")[0]).suffix or ".mp3"))
+            try:
+                with urllib.request.urlopen(urllib.request.Request(r["download"], headers=UA), timeout=60) as resp, open(dest, "wb") as f:
+                    shutil.copyfileobj(resp, f)
+                credit = f'Music: {r["attribution"]}' if r.get("license") != "CC0" else f'Music: "{r["title"]}" by {r.get("creator")} (CC0)'
+                return dest, credit
+            except Exception:
+                continue
     return None, None
 
 
 def main():
     ep = sys.argv[1]
-    catalog_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "catalog"
+    audio = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "audio-library"
     out = ROOT / "out" / ep
     timeline = json.loads((out / "timeline.json").read_text())
     script = json.loads((ROOT / "episodes" / ep / "script.json").read_text())
+    lines = timeline["lines"]
     dur = round(timeline["duration"] + 0.5, 2)
+    n = int(dur * SR)
     credits = []
 
-    music = whoosh = None
-    beat_files = {}
-    if (catalog_dir / "catalog.json").exists():
-        cat = json.loads((catalog_dir / "catalog.json").read_text())
-        rows = [r for r in cat.get(MOOD.get(script.get("series"), "tech-corporate"), []) if (r.get("seconds") or 0) >= dur + 3]
-        cand = pick(rows, ep, lambda r: r.get("source") == "incompetech" or r.get("license") == "CC0")
-        row, music = first_working(cand, out / "music")
-        if row:
-            credits.append(f'Music: {row["attribution"]}' if row.get("license") != "CC0" else f'Music: "{row["title"]}" by {row.get("creator")} (CC0)')
-    if (catalog_dir / "sfx.json").exists():
-        sfx = json.loads((catalog_dir / "sfx.json").read_text())
-        rows = [r for r in sfx.get("whoosh", []) if 0 < (r.get("seconds") or 0) <= 2]
-        row, whoosh = first_working(pick(rows, ep, lambda r: r.get("license") == "CC0"), out / "whoosh")
-        if row and row.get("license") != "CC0":
-            credits.append(f'Sound effect: {row["attribution"]}')
-        for cat in sorted({c for _, c, _ in beat_events(script, timeline["lines"])}):
-            rows = [r for r in sfx.get(cat, []) if (r.get("seconds") or 0) <= 4]
-            brow, path = first_working(pick(rows, ep + cat, lambda r: r.get("license") == "CC0"), out / f"sfx-{cat}", min_bytes=1_500)
-            if brow:
-                beat_files[cat] = path
-                if brow.get("license") != "CC0":
-                    credits.append(f'Sound effect: {brow["attribution"]}')
+    # Voice: clean low end, gentle compression, a little presence.
+    voice = decode(out / "dialogue.wav")[:n]
+    voice = np.pad(voice, ((0, n - len(voice)), (0, 0)))
+    voice = Pedalboard([HighpassFilter(85), Compressor(threshold_db=-20, ratio=3, attack_ms=8, release_ms=120),
+                        PeakFilter(3200, gain_db=2.0, q=0.8)])(voice.T.copy(), SR).T
 
-    voice = out / "dialogue.wav"
-    if not music:
-        shutil.copy(voice, out / "mix.wav")
-        (out / "credits.txt").write_text("\n".join(credits) + ("\n" if credits else ""))
-        print("no music: voice only")
-        return
+    # Music: matched track, EQ dip where the voice lives, ducked under speech, faded in/out.
+    music_bus = np.zeros((n, 2), np.float32)
+    mpath, mcredit = music_choice(audio, script.get("series"), ep, dur)
+    if mpath:
+        m = decode(mpath)
+        xf = SR
+        while len(m) < n:   # loop with a 1 s crossfade
+            fade = np.linspace(0, 1, xf, dtype=np.float32)[:, None]
+            m = np.concatenate([m[:-xf], m[-xf:] * (1 - fade) + m[:xf] * fade, m[xf:]])
+        m = m[:n]
+        m = Pedalboard([HighpassFilter(40), PeakFilter(2500, gain_db=-4.0, q=0.7), HighShelfFilter(9000, gain_db=-2.0)])(m.T.copy(), SR).T
+        env = envelope(voice.mean(axis=1))
+        gain_db = MUSIC_DB + DUCK_DB * env
+        ramp = np.ones(n, np.float32)
+        ramp[: int(0.4 * SR)] = np.linspace(0, 1, int(0.4 * SR))
+        tail = int(1.8 * SR)
+        ramp[-tail:] = np.linspace(1, 0, tail)
+        music_bus = m * (10 ** (gain_db / 20) * ramp)[:, None]
+        credits.append(mcredit)
 
-    lines = timeline["lines"]
-    switches = [max(0, l["start"] - 0.12) for i, l in enumerate(lines) if i and l["speaker"] != lines[i - 1]["speaker"]] if whoosh else []
+    # Sound kit: one file per role for this episode, so the video sounds like one family.
+    sfx_bus = np.zeros((n, 2), np.float32)
+    kit_path = audio / "sfx-kit" / "kit.json"
+    kit = json.loads(kit_path.read_text()) if kit_path.exists() else {}
+    cache = {}
 
-    events = [e for e in beat_events(script, lines) if e[1] in beat_files
-              and not (e[1] == "whoosh" and any(abs(e[0] - w) < 0.3 for w in switches))]   # no double whoosh
-    cats = sorted({c for _, c, _ in events})
-    inputs = ["-i", str(voice), "-stream_loop", "-1", "-i", str(music)] + (["-i", str(whoosh)] if switches else [])
-    first_sfx = inputs.count("-i")
-    for c in cats:
-        inputs += ["-i", str(beat_files[c])]
-    f = [
-        f"[0:a]aresample=48000,apad=whole_dur={dur},asplit=2[v1][v2]",
-        f"[1:a]aresample=48000,atrim=0:{dur},asetpts=N/SR/TB,afade=t=in:st=0:d=1,afade=t=out:st={dur - 1.5}:d=1.5,volume={MUSIC_GAIN}[m]",
-        "[m][v2]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[md]",
-    ]
-    mix_in = ["[v1]", "[md]"]
-    if switches:
-        f.append(f"[2:a]aresample=48000,volume={WHOOSH_GAIN},asplit={len(switches)}" + "".join(f"[w{i}]" for i in range(len(switches))))
-        for i, t in enumerate(switches):
-            ms = int(t * 1000)
-            f.append(f"[w{i}]adelay={ms}|{ms}[wd{i}]")
-            mix_in.append(f"[wd{i}]")
-    for ci, c in enumerate(cats):
-        mine = [(t, g) for t, cc, g in events if cc == c]
-        f.append(f"[{first_sfx + ci}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{SFX_MAX},afade=t=out:st={SFX_MAX - 0.3}:d=0.3,asplit={len(mine)}"
-                 + "".join(f"[s{ci}_{k}]" for k in range(len(mine))))
-        for k, (t, g) in enumerate(mine):
-            ms = int(max(0, t) * 1000)
-            f.append(f"[s{ci}_{k}]volume={g},adelay={ms}|{ms}[sd{ci}_{k}]")
-            mix_in.append(f"[sd{ci}_{k}]")
-    f.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:normalize=0:duration=first,atrim=0:{dur},loudnorm=I=-14:TP=-1.5:LRA=11[out]")
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", ";".join(f),
-                    "-map", "[out]", "-ar", "48000", "-ac", "2", str(out / "mix.wav")], check=True)
-    (out / "credits.txt").write_text("\n".join(credits) + "\n")
-    print(f"mix: music + {len(switches)} whooshes + {len(events)} beat sounds, {dur}s")
+    def clip(role):
+        if role not in cache:
+            f = stable_pick(kit.get(role, []), ep + role)
+            c = decode(audio / "sfx-kit" / f)[: int(1.6 * SR)] if f else None
+            if c is not None:
+                k = min(len(c), int(0.25 * SR))
+                c[-k:] *= np.linspace(1, 0, k, dtype=np.float32)[:, None]
+            cache[role] = c
+        return cache[role]
+
+    events = beat_events(script, lines)
+    switches = [max(0, l["start"] - 0.1) for i, l in enumerate(lines) if i and l["speaker"] != lines[i - 1]["speaker"]]
+    busy = [t for t, _, _ in events]
+    for t in switches:
+        if not any(abs(t - b) < 0.35 for b in busy) and clip("swoosh") is not None:
+            place(sfx_bus, clip("swoosh"), t, SWOOSH_GAIN)
+    for t, role, gain in events:
+        c = clip(role)
+        if c is not None:
+            place(sfx_bus, c, t, gain)
+    if clip("sting-end") is not None:
+        place(sfx_bus, clip("sting-end"), dur - 1.7, 0.45)
+    if kit:
+        credits.append("Sound effects: Kenney.nl (CC0)")
+
+    # Master: sum, soft limit, then loudness-normalise to -14 LUFS (two-pass ffmpeg loudnorm).
+    mix = (voice + music_bus + sfx_bus * 0.9).astype(np.float32)
+    mix = Pedalboard([Limiter(threshold_db=-2.0, release_ms=120)])(mix.T.copy(), SR).T
+    tmp = out / "mix-pre.wav"
+    raw = (np.clip(mix, -1, 1) * 32767).astype("<i2").tobytes()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(SR), "-ac", "2", "-i", "-", str(tmp)], input=raw, check=True)
+    probe = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(tmp), "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+                           capture_output=True, text=True).stderr
+    j = json.loads(probe[probe.rindex("{"): probe.rindex("}") + 1])
+    ln = (f"loudnorm=I=-14:TP=-1.5:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}"
+          f":measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-af", ln, "-ar", str(SR), str(out / "mix.wav")], check=True)
+    tmp.unlink()
+    (out / "credits.txt").write_text("\n".join(c for c in credits if c) + "\n")
+    print(f"mix: {'music' if mpath else 'no music'} + {len(events)} beat sounds + {len(switches)} speaker swooshes, {dur}s")
 
 
 if __name__ == "__main__":

@@ -88,6 +88,8 @@ jobs:
           sparse-checkout: |
             /catalog/catalog.json
             /catalog/sfx.json
+            /sfx-kit/
+            /music/
 
       - name: Arrange workspace
         run: |
@@ -98,7 +100,7 @@ jobs:
           cp content/voices.json .
           cp -r cast/art/svg-2d-rig/svg characters/svg
           cp cast/art/svg-2d-rig/rig.js characters/
-          mkdir -p catalog && cp audio/catalog/*.json catalog/ 2>/dev/null || echo "no music catalogue"
+          mkdir -p audio-lib && cp -r audio/catalog audio/sfx-kit audio/music audio-lib/ 2>/dev/null || echo "audio library partly missing"
           rm -rf content cast audio
 
       - uses: actions/setup-python@v7
@@ -137,8 +139,8 @@ jobs:
       - name: Mouth shapes (Rhubarb)
         run: python scripts/lipsync.py "out/$ID" > /dev/null
 
-      - name: Soundtrack (music + whooshes)
-        run: python scripts/soundtrack.py "$ID" catalog > /dev/null
+      - name: Soundtrack (music, sound kit, mastering)
+        run: python scripts/soundtrack.py "$ID" audio-lib > /dev/null
 
       - name: Compose
         run: node scripts/compose.mjs "$ID" > /dev/null
@@ -161,7 +163,7 @@ jobs:
           for f in dialogue.wav mix.wav timeline.json transcript.json lipsync.json; do cp "out/$ID/$f" "final/$ID.data/" 2>/dev/null || true; done
           tar -C final -cf "/tmp/$ID.tar" .
           age -r "$AGE_RECIPIENT" -o "$ID.tar.age" "/tmp/$ID.tar"
-          rm -rf final "/tmp/$ID.tar" out videos episodes characters catalog voices.json
+          rm -rf final "/tmp/$ID.tar" out videos episodes characters audio-lib voices.json
           ls -la "$ID.tar.age"
 
       - uses: actions/upload-artifact@v7

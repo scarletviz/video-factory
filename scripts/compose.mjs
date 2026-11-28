@@ -25,6 +25,7 @@ const CAST = {
   john:   { name: "John",   role: "The skeptic",           accent: "#9FB4D8" },
   rachel: { name: "Rachel", role: "Trending & viral",      accent: "#FFC93C" },
   vera:   { name: "Vera",   role: "History & lore",        accent: "#E2B857" },
+  narrator: { name: "Narrator", role: "", accent: "#F4F1EE" },   // voice only, never on screen
 };
 const KIKO_LED = { classic: "#6CF5C8", sakura: "#FF8AD8", night: "#4DF3FF", onair: "#FFD23F" };
 
@@ -45,7 +46,7 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, 
 
 // Each line owns the screen from its start until the next line starts.
 const slots = lines.map((l, i) => ({ ...l, from: i === 0 ? 0 : l.start, to: i + 1 < lines.length ? lines[i + 1].start : total }));
-const speakers = [...new Set(lines.map((l) => l.speaker))];
+const speakers = [...new Set(lines.map((l) => l.speaker))].filter((s) => s !== "narrator");   // on-screen cast
 // Two speakers (every daily Short): both stay on screen, the one talking is big on the left.
 const duo = speakers.length === 2;
 
@@ -191,7 +192,7 @@ ${readFileSync(join(ROOT, "characters/rig.js"), "utf8").replace(/<\/script/gi, "
       const root = document.querySelector('[data-composition-id="stage"]');
       const SLOTS = ${JSON.stringify(slots.map((s) => ({ speaker: s.speaker, from: r2(s.from), to: r2(s.to) })))};
       const ACCENT = ${JSON.stringify(Object.fromEntries(speakers.map((w) => [w, CAST[w].accent])))};
-      const LIPS = ${JSON.stringify(lipsync.speakers)};
+      const LIPS = ${JSON.stringify(Object.fromEntries(Object.entries(lipsync.speakers).filter(([w]) => speakers.includes(w))))};
       const EXPR = ${JSON.stringify(expressions)};
       const TOTAL = ${total};
       const DUO = ${duo};
@@ -205,7 +206,7 @@ ${readFileSync(join(ROOT, "characters/rig.js"), "utf8").replace(/<\/script/gi, "
         cast.forEach((who) => tl.set(root.querySelector("#char-" + who), { transformOrigin: "0% 0%", ...(who === SLOTS[0].speaker ? MAIN : SIDE) }, 0));
         SLOTS.forEach((s, i) => {
           const plate = root.querySelector("#plate-" + (i + 1) + " .plate-inner");
-          tl.to(root.querySelector("#bg-glow"), { "--accent": ACCENT[s.speaker], duration: i ? 0.4 : 0.01, ease: "sine.inOut" }, s.from);
+          tl.to(root.querySelector("#bg-glow"), { "--accent": ACCENT[s.speaker] || "#F4F1EE", duration: i ? 0.4 : 0.01, ease: "sine.inOut" }, s.from);
           if (i === 0) tl.set(plate, { opacity: 1, y: 0 }, 0);
           else {
             tl.set(plate, { opacity: 0, y: 30 }, s.from);
@@ -224,7 +225,7 @@ ${readFileSync(join(ROOT, "characters/rig.js"), "utf8").replace(/<\/script/gi, "
       if (!DUO) SLOTS.forEach((s, i) => {
         const el = root.querySelector("#char-" + s.speaker);
         const plate = root.querySelector("#plate-" + (i + 1) + " .plate-inner");
-        tl.to(root.querySelector("#bg-glow"), { "--accent": ACCENT[s.speaker], duration: i ? 0.4 : 0.01, ease: "sine.inOut" }, s.from);
+        tl.to(root.querySelector("#bg-glow"), { "--accent": ACCENT[s.speaker] || "#F4F1EE", duration: i ? 0.4 : 0.01, ease: "sine.inOut" }, s.from);
         if (i === 0) {
           tl.set(el, { opacity: 1, scale: 1, y: 0 }, 0);
           tl.set(plate, { opacity: 1, y: 0 }, 0);
