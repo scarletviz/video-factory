@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script type="importmap">
+      { "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"
+      } }
+    </script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #1B1F4A; }
+      #stage { position: absolute; inset: 0; background: radial-gradient(circle at 50% 40%, #4A55A8, #161A44 80%); }
+      canvas { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+      #labels { position: absolute; left: 0; right: 0; bottom: 36px; display: flex; color: #fff; font: 800 44px Arial, sans-serif; }
+      #labels div { flex: 1; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <!-- Cast preview: every model in cast.json side by side, full body (0-1 s) then busts (1-2 s). -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1920" data-height="1080">
+      <div id="stage" class="clip" data-start="0" data-duration="2" data-track-index="1"><canvas id="c" width="1920" height="1080"></canvas><div id="labels"></div></div>
+    </div>
+    <script>
+      window.__timelines["main"] = gsap.timeline({ paused: true }).to({}, { duration: 2 });
+      window.__hf = window.__hf || {}; window.__hf.buildReady = window.__hf.buildReady || {};
+      window.__hf.buildReady["cast"] = new Promise((r) => { window.__ready = r; });
+      window.__lastT = 0;
+      window.addEventListener("hf-seek", (e) => { window.__lastT = e.detail.time; if (window.__draw) window.__draw(e.detail.time); });
+    </script>
+    <script type="module">
+      import * as THREE from "three";
+      import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+      import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+      const files = await (await fetch("cast.json")).json();
+      const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("c"), antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.setSize(1920, 1080, false); renderer.outputColorSpace = THREE.SRGBColorSpace;
+      const scene = new THREE.Scene();
+      const sun = new THREE.DirectionalLight(0xffffff, Math.PI * 0.8); sun.position.set(0.5, 1.5, 2); scene.add(sun);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+      const loader = new GLTFLoader(); loader.register((p) => new VRMLoaderPlugin(p));
+      const gap = 0.75, n = files.length, labels = document.getElementById("labels");
+      let headY = 1.4;
+      for (let i = 0; i < n; i++) {
+        const g = await loader.loadAsync(files[i].file);
+        const vrm = g.userData.vrm;
+        if (vrm) {
+          VRMUtils.rotateVRM0(vrm);
+          const B = (b) => vrm.humanoid.getNormalizedBoneNode(b);
+          const sgn = vrm.meta?.metaVersion === "0" ? 1 : -1;   // VRM 0.x vs 1.0 normalized bones mirror each other
+          B("leftUpperArm").rotation.z = 1.2 * sgn; B("rightUpperArm").rotation.z = -1.2 * sgn;
+          vrm.update(0);
+          headY = B("head").getWorldPosition(new THREE.Vector3()).y;
+        }
+        g.scene.position.x = (i - (n - 1) / 2) * gap;
+        g.scene.traverse((o) => { o.frustumCulled = false; });
+        scene.add(g.scene);
+        const d = document.createElement("div"); d.textContent = files[i].name; labels.appendChild(d);
+      }
+      const width = n * gap;
+      const camera = new THREE.PerspectiveCamera(24, 1920 / 1080, 0.05, 50);
+      window.__draw = (t) => {
+        const bust = t >= 1;
+        const full = Math.max(1.9, width / (1920 / 1080)) / (2 * Math.tan(12 * Math.PI / 180));
+        const dist = bust ? full * 0.62 : full;
+        const y = bust ? headY - 0.15 : 0.85;
+        camera.position.set(0, y, dist); camera.lookAt(0, y, 0); camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+      };
+      window.__draw(window.__lastT);
+      window.__ready();
+    </script>
+  </body>
+</html>

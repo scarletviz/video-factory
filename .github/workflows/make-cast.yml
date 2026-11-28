@@ -1,0 +1,87 @@
+name: Make Cast
+
+# Builds the cast from a few VRoid base characters: each recipe recolours a base model's parts
+# (hair, eyes, outfit) and keeps its skeleton, face shapes and physics. Also renders a preview sheet.
+# Bases and recipes come from the private models repo with the read-only token; results are
+# age-encrypted before upload, so nothing readable is published.
+#
+# Needs: secret PRIVATE_READ_TOKEN, variables MODELS_REPO and AGE_RECIPIENT.
+# Private repo layout: cast/recipes.json, models/bases/*.vrm|*.glb
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Characters to build, comma-separated (empty = all recipes)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  cast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check inputs
+        env:
+          ONLY: ${{ inputs.only }}
+        run: test -z "$ONLY" || echo "$ONLY" | grep -Eq '^[A-Za-z0-9_,-]+$' || { echo "invalid list"; exit 1; }
+
+      - uses: actions/checkout@v7
+
+      - name: Fetch bases and recipes (not logged)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MODELS_REPO }}
+          token: ${{ secrets.PRIVATE_READ_TOKEN }}
+          path: models-src
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /cast/
+            /models/bases/
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build cast
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          sudo apt-get install -y -qq age >/dev/null
+          pip install -q numpy pillow
+          python scripts/make_cast.py models-src/cast/recipes.json models-src out "$ONLY"
+
+      - name: Preview sheet
+        continue-on-error: true
+        run: |
+          mkdir -p preview && cp scripts/cast-preview/index.html preview/
+          cp out/*.vrm out/*.glb preview/ 2>/dev/null || true
+          python3 -c "import json; r=json.load(open('out/report.json')); json.dump([{'file': f'{k}.vrm' if v['base'].endswith('.vrm') else f'{k}.glb', 'name': v['name']} for k, v in r.items()], open('preview/cast.json','w'))"
+          echo '{"paths":{"assets":"."}}' > preview/hyperframes.json
+          npx --yes hyperframes@0.9.5 browser ensure > /dev/null 2>&1
+          (cd preview && npx --yes hyperframes@0.9.5 snapshot --at 0.5 --no-end -o shots > /dev/null 2>&1)
+          cp preview/shots/*.png out/cast-preview.png
+          rm -rf preview
+
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          rm -rf models-src
+          tar -C out -cf /tmp/cast.tar .
+          age -r "$AGE_RECIPIENT" -o cast.tar.age /tmp/cast.tar
+          rm -rf out /tmp/cast.tar
+          ls -la cast.tar.age
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cast
+          path: cast.tar.age
+          retention-days: 3
