@@ -112,7 +112,7 @@ def music_choice(audio, series, ep, dur):
         tracks = [t for t in json.loads(gen.read_text()) if t.get("series") == series and t.get("approved", True)]
         t = stable_pick(sorted(tracks, key=lambda x: x["file"]), ep)
         if t:
-            return audio / "music" / t["file"], t.get("credit", f'Music: original track "{t["id"]}", made with ACE-Step 1.5 (MIT)')
+            return audio / "music" / t["file"], t.get("credit") or f'Music: original track "{t["id"]}", made for this channel with ACE-Step 1.5 (MIT)'
     cat = audio / "catalog" / "catalog.json"
     if cat.exists():
         rows = [r for r in json.loads(cat.read_text()).get(MOOD.get(series, "uplifting-happy"), []) if (r.get("seconds") or 0) >= dur + 3]
