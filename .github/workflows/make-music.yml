@@ -114,10 +114,20 @@ jobs:
                  "inference_steps": 8, "guidance_scale": 1.0, "shift": 3.0, "seed": p["seed"]}
           json.dump(req, open("work/request.json", "w"))
           PY
-          start=$(date +%s)
-          ./acestep/build/ace-lm --models models --request work/request.json
-          ./acestep/build/ace-synth --models models --request work/request0.json
-          echo "took $(( $(date +%s) - start )) s"
+          # quality gate: a track with a long silent stretch is regenerated with the next seed (up to 3 tries)
+          for try in 1 2 3; do
+            start=$(date +%s)
+            ./acestep/build/ace-lm --models models --request work/request.json
+            ./acestep/build/ace-synth --models models --request work/request0.json
+            echo "took $(( $(date +%s) - start )) s"
+            f=$(ls work/*.mp3 work/*.wav 2>/dev/null | head -1); test -n "$f"
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" | cut -d. -f1)
+            silent=$(ffmpeg -hide_banner -i "$f" -af silencedetect=noise=-45dB:d=2 -f null - 2>&1 | awk '/silence_duration/ {s+=$NF} END {print int(s)}')
+            echo "try $try: ${dur}s long, ${silent}s silent"
+            [ "${silent:-0}" -le 6 ] && break
+            python3 -c "import json; r=json.load(open('work/request.json')); r['seed']=r['seed']+1000; json.dump(r, open('work/request.json','w'))"
+            rm -f work/request0* work/*.mp3 work/*.wav
+          done
           f=$(ls work/*.mp3 work/*.wav 2>/dev/null | head -1); test -n "$f"
           ffmpeg -v error -i "$f" -codec:a libmp3lame -q:a 2 "out/$ID.mp3"
           cp work/request0.json "out/$ID.json"

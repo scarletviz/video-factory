@@ -42,7 +42,7 @@ jobs:
   produce:
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -99,6 +99,7 @@ jobs:
           s = json.load(open(f"content/bank/{os.environ['ID']}/script.json"))
           long = "16:9" in s.get("length", "") or s.get("format") in ("tale", "series")
           print("MODE=" + ("data" if long else "full"))
+          print("ENGINE=" + ("chatterbox" if s.get("voice_engine") == "chatterbox" else "kokoro"))
           if not long:
               print("TTS_SPEED_SCALE=1.08"); print("TTS_GAP=0.15")
           PY
@@ -128,13 +129,19 @@ jobs:
           unzip -q /tmp/rhubarb.zip -d /opt/rhubarb
           echo "RHUBARB=$(find /opt/rhubarb -name rhubarb -type f)" >> "$GITHUB_ENV"
 
+      - name: Install Chatterbox (expressive voices)
+        if: env.ENGINE == 'chatterbox'
+        run: |
+          pip install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217"
+
       - name: Cache models
         uses: actions/cache@v6
         with:
           path: |
             ~/.cache/huggingface
             ~/.cache/hyperframes
-          key: factory-models-hf-0.9.5
+          key: factory-models-${{ env.ENGINE }}-hf-0.9.5
 
       # Steps below send their output to /dev/null: the scripts print line text, and this repo's logs are public.
       - name: Voices (Kokoro)
