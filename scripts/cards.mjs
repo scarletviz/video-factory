@@ -55,11 +55,16 @@ export function buildCards(script, lines, total) {
     if (i === 0) return stat ? { type: "stat", ...stat } : { type: "headline", title: script.title, chip: script.chip || "" };
     return stat ? { type: "stat", ...stat } : null;
   });
-  // Carry the previous card forward, then merge runs of the same card.
+  // Carry the previous card forward, then merge runs of the same card. A stat is a moment, not a title:
+  // it stays for its own line and the next one, then the episode's headline card comes back.
   const segs = [];
+  const home = raw[0] && raw[0].type !== "stat" ? raw[0] : null;
+  let carried = 0;
   raw.forEach((card, i) => {
     const from = i === 0 ? 0 : lines[i].start;
-    const c = card || segs[segs.length - 1]?.card;
+    const prev = segs[segs.length - 1]?.card;
+    carried = card ? 0 : carried + 1;
+    const c = card || (prev?.type === "stat" && carried > 1 && home ? home : prev);
     const key = JSON.stringify(c);
     if (segs.length && segs[segs.length - 1].key === key) return;
     if (segs.length) segs[segs.length - 1].to = from;

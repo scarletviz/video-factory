@@ -258,7 +258,7 @@ ${readFileSync(join(ROOT, "characters/rig.js"), "utf8").replace(/<\/script/gi, "
 const captions = `<template>
   <style>
     #root { position: absolute; inset: 0; }
-    .cap { position: absolute; left: 0; top: 1236px; width: ${W}px; text-align: center; overflow: visible; }
+    .cap { position: absolute; left: 100px; top: 1236px; width: 840px; text-align: center; overflow: visible; }   /* x 100-940: clear of the Shorts buttons */
     .cap-inner { display: inline-block; font: 900 76px "Inter", sans-serif; text-transform: uppercase; color: #fff;
       line-height: 1.05; text-shadow: 0 6px 0 rgba(0,0,0,.45), 0 0 24px rgba(0,0,0,.35); }
     .w { display: inline-block; margin: 0 .12em; opacity: .5; }
@@ -277,7 +277,7 @@ ${capGroups.map((g, i) => `    <div id="cap-${i + 1}" class="cap clip" data-star
         const inner = cap.querySelector(".cap-inner");
         const start = parseFloat(cap.dataset.start), end = start + parseFloat(cap.dataset.duration);
         const fit = window.__hyperframes && window.__hyperframes.fitTextFontSize
-          ? window.__hyperframes.fitTextFontSize(inner.textContent.toUpperCase(), { fontFamily: "Inter", fontWeight: 900, maxWidth: 900 })
+          ? window.__hyperframes.fitTextFontSize(inner.textContent.toUpperCase(), { fontFamily: "Inter", fontWeight: 900, maxWidth: 800 })
           : null;
         if (fit && fit.fontSize < 76) inner.style.fontSize = fit.fontSize + "px";
         tl.set(inner, { opacity: 0, scale: 0.9, visibility: "visible" }, start);
