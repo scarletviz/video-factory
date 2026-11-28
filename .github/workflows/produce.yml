@@ -50,8 +50,6 @@ jobs:
         id: ${{ fromJSON(needs.plan.outputs.ids) }}
     env:
       ID: ${{ matrix.id }}
-      TTS_SPEED_SCALE: "1.08"   # slightly brisker delivery keeps Shorts under 60 s
-      TTS_GAP: "0.15"
     steps:
       - uses: actions/checkout@v7
 
@@ -94,7 +92,16 @@ jobs:
       - name: Arrange workspace
         run: |
           test -f "content/bank/$ID/script.json" || { echo "episode not found"; exit 1; }
-          python3 -c "import json,os,sys; k=json.load(open(f'content/bank/{os.environ[\"ID\"]}/script.json')).get('length',''); sys.exit('long videos are not supported yet' if '16:9' in k else 0)"
+          # Shorts: brisk delivery and full 2D render. Long/16:9 and "tale" episodes: voices + timing + mix only
+          # (their 3D render needs the private character models and runs locally).
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os
+          s = json.load(open(f"content/bank/{os.environ['ID']}/script.json"))
+          long = "16:9" in s.get("length", "") or s.get("format") == "tale"
+          print("MODE=" + ("data" if long else "full"))
+          if not long:
+              print("TTS_SPEED_SCALE=1.08"); print("TTS_GAP=0.15")
+          PY
           mkdir -p "episodes/$ID" characters
           cp "content/bank/$ID/script.json" "episodes/$ID/"
           cp content/voices.json .
@@ -143,9 +150,11 @@ jobs:
         run: python scripts/soundtrack.py "$ID" audio-lib > /dev/null
 
       - name: Compose
+        if: env.MODE == 'full'
         run: node scripts/compose.mjs "$ID" > /dev/null
 
       - name: Render
+        if: env.MODE == 'full'
         run: |
           npx --yes hyperframes@0.9.5 browser ensure > /dev/null 2>&1
           mkdir -p final
@@ -156,6 +165,7 @@ jobs:
         env:
           AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
         run: |
+          mkdir -p final
           cp "episodes/$ID/script.json" "final/$ID.script.json"
           cp "out/$ID/credits.txt" "final/$ID.credits.txt" 2>/dev/null || true
           # Timing data for other renderers (e.g. the 3D scene): voice, mix, line timeline, words, mouth shapes.

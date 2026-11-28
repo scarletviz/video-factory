@@ -74,8 +74,10 @@ def render_episode(episode_dir, voices):
             "start": round(cursor, 3),
             "end": round(cursor + duration, 3),
         })
-        parts += [audio, gap]
-        cursor += duration + len(gap) / SAMPLE_RATE
+        # "pause_after": extra silence so a visual moment can play (story episodes)
+        extra = np.zeros(int(float(line.get("pause_after", 0)) * SAMPLE_RATE), dtype=np.float32)
+        parts += [audio, gap, extra]
+        cursor += duration + (len(gap) + len(extra)) / SAMPLE_RATE
         print(f"  {wav_name}  {duration:5.2f}s  {line['text'][:60]}")
 
     sf.write(out_dir / "dialogue.wav", np.concatenate(parts), SAMPLE_RATE)
