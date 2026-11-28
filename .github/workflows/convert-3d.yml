@@ -52,7 +52,7 @@ jobs:
             f="$(echo "$f" | xargs)"; src="models-src/$f"; name="$(basename "$f")"; base="${name%.*}"
             test -f "$src" || { echo "missing: $name"; exit 1; }
             case "$name" in *.blend) ;; *) echo "unsupported: $name"; exit 1 ;; esac
-            blender -b "$src" -P scripts/blend_to_glb.py -- "$PWD/out/$base.glb" "$PWD/out/$base.json" 2>&1 | grep -E "^exported|Error" || true
+            (cd "$(mktemp -d)" && blender -b "$GITHUB_WORKSPACE/$src" -P "$GITHUB_WORKSPACE/scripts/blend_to_glb.py" -- "$GITHUB_WORKSPACE/out/$base.glb" "$GITHUB_WORKSPACE/out/$base.json") 2>&1 | grep -E "^exported|Error" || true
             test -f "out/$base.glb" || { echo "conversion failed: $name"; exit 1; }
             echo "$name -> $base.glb ($(du -h "out/$base.glb" | cut -f1))"
           done

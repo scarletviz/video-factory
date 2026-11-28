@@ -5,11 +5,8 @@ import bpy, json, sys
 
 out_glb, out_report = sys.argv[sys.argv.index("--") + 1:][:2]
 
-try:
-    bpy.ops.file.unpack_all(method="USE_LOCAL")
-except Exception:
-    pass
-
+# Packed textures are exported straight from memory. (Unpacking them to disk is avoided on purpose:
+# several files share names like "_01.png" and would overwrite each other.)
 report = {"armatures": [], "meshes": [], "images_missing": []}
 for ob in bpy.data.objects:
     if ob.type == "ARMATURE":
@@ -18,13 +15,8 @@ for ob in bpy.data.objects:
         keys = ob.data.shape_keys.key_blocks.keys() if ob.data.shape_keys else []
         report["meshes"].append({"name": ob.name, "verts": len(ob.data.vertices), "shape_keys": list(keys)})
 for im in bpy.data.images:
-    if im.source == "FILE" and not im.packed_file and not im.has_data:
-        try:
-            im.reload()
-        except Exception:
-            pass
-        if not im.has_data:
-            report["images_missing"].append(im.name)
+    if im.source == "FILE" and not im.packed_file:
+        report["images_missing"].append(im.name)
 
 bpy.ops.export_scene.gltf(
     filepath=out_glb,
