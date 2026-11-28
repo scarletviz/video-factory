@@ -1,0 +1,15 @@
+{
+  "_about": "Background music generated with ACE-Step 1.5 (MIT) for each series. Instrumental only, ~75 s, loop-friendly. Edit captions here and re-run the Make Music workflow.",
+  "anime-bright-1": { "series": "anime-explained", "bpm": 128, "key": "A major", "seed": 11,
+    "caption": "Bright kawaii J-pop instrumental for an anime explainer, sparkling glockenspiel and synth bells lead, bouncy slap bass, upbeat pop drums with claps, playful and cute anime opening energy, polished modern mix, no vocals" },
+  "anime-bright-2": { "series": "anime-explained", "bpm": 120, "key": "D major", "seed": 22,
+    "caption": "Cheerful anime slice-of-life instrumental, plucky pizzicato strings, celesta, light acoustic guitar, soft shaker and kick, warm and whimsical, Japanese animation soundtrack style, no vocals" },
+  "fantasy-adventure-1": { "series": "kiko-tales", "bpm": 100, "key": "D minor", "seed": 33,
+    "caption": "Magical fantasy adventure orchestral score, harp arpeggios, celesta and glockenspiel sparkle, warm strings, playful flute melody, gentle timpani, enchanted storybook mood, no vocals" },
+  "fantasy-mystery-1": { "series": "kiko-tales", "bpm": 84, "key": "E minor", "seed": 44,
+    "caption": "Mysterious enchanted forest ambience score, soft choir pads without words, music box melody, low strings, glittering chimes, wonder and curiosity, cinematic fantasy, no vocals" },
+  "tech-curious-1": { "series": "how-it-works", "bpm": 110, "key": "C major", "seed": 55,
+    "caption": "Clean modern tech explainer background music, plucky synth arpeggios, soft four-on-the-floor kick, airy pads, curious and optimistic, minimal and polished, no vocals" },
+  "quirky-myth-1": { "series": "myth-or-fact", "bpm": 112, "key": "F major", "seed": 66,
+    "caption": "Quirky comedic investigation music, staccato strings, bassoon and clarinet, finger snaps, mischievous and playful, cartoon detective vibe, no vocals" }
+}

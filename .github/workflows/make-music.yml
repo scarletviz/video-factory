@@ -1,0 +1,133 @@
+name: Make Music
+
+# Generates instrumental background tracks with ACE-Step 1.5 (MIT) through acestep.cpp (MIT) on CPU.
+# Prompts live in scripts/music_prompts.json. Output is age-encrypted like every other artifact here.
+# Needs: variable AGE_RECIPIENT.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tracks:
+        description: "Track ids from scripts/music_prompts.json, comma-separated (empty = all)"
+        required: false
+        default: ""
+      duration:
+        description: "Seconds per track"
+        required: false
+        default: "75"
+
+permissions:
+  contents: read
+
+env:
+  ACESTEP_SHA: 973517be024ff8b6bbd50e0adc9e308ab2ed71b3
+  LM: acestep-5Hz-lm-1.7B-Q8_0.gguf
+  DIT: acestep-v15-turbo-Q8_0.gguf
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: ids
+        env:
+          TRACKS: ${{ inputs.tracks }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          p = json.load(open("scripts/music_prompts.json"))
+          want = [t.strip() for t in os.environ["TRACKS"].split(",") if t.strip()] or [k for k in p if not k.startswith("_")]
+          bad = [t for t in want if t not in p or not re.fullmatch(r"[a-z0-9-]+", t)]
+          if bad: raise SystemExit(f"unknown tracks: {bad}")
+          print("ids=" + json.dumps(want))
+          PY
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Cache engine
+        id: eng
+        uses: actions/cache@v6
+        with:
+          path: acestep
+          key: acestep-cpu-${{ env.ACESTEP_SHA }}
+      - name: Build acestep.cpp (CPU + BLAS)
+        if: steps.eng.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake libopenblas-dev >/dev/null
+          git clone --recurse-submodules -q https://github.com/ServeurpersoCom/acestep.cpp.git acestep
+          cd acestep && git checkout -q "$ACESTEP_SHA" && git submodule update --init --recursive -q
+          ./buildcpu.sh > /dev/null
+          ls build/ace-lm build/ace-synth
+      - name: Cache models
+        id: mod
+        uses: actions/cache@v6
+        with:
+          path: models
+          key: acestep-models-${{ env.LM }}-${{ env.DIT }}
+      - name: Download models
+        if: steps.mod.outputs.cache-hit != 'true'
+        run: |
+          pip install -q "huggingface_hub[cli]"
+          for f in vae-BF16.gguf Qwen3-Embedding-0.6B-Q8_0.gguf "$LM" "$DIT"; do
+            huggingface-cli download --quiet Serveurperso/ACE-Step-1.5-GGUF "$f" --local-dir models
+          done
+          du -sh models
+
+  track:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        id: ${{ fromJSON(needs.plan.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: acestep
+          key: acestep-cpu-${{ env.ACESTEP_SHA }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: models
+          key: acestep-models-${{ env.LM }}-${{ env.DIT }}
+          fail-on-cache-miss: true
+      - name: Generate
+        env:
+          ID: ${{ matrix.id }}
+          DURATION: ${{ inputs.duration }}
+        run: |
+          sudo apt-get install -y -qq libopenblas0 age ffmpeg >/dev/null
+          mkdir -p work out
+          python3 - <<'PY'
+          import json, os
+          p = json.load(open("scripts/music_prompts.json"))[os.environ["ID"]]
+          req = {"lm_model": os.environ["LM"], "synth_model": os.environ["DIT"], "caption": p["caption"], "lyrics": "[Instrumental]",
+                 "duration": int(os.environ.get("DURATION") or 75), "bpm": p["bpm"], "keyscale": p["key"], "timesignature": "4",
+                 "inference_steps": 8, "guidance_scale": 1.0, "shift": 3.0, "seed": p["seed"]}
+          json.dump(req, open("work/request.json", "w"))
+          PY
+          start=$(date +%s)
+          ./acestep/build/ace-lm --models models --request work/request.json
+          ./acestep/build/ace-synth --models models --request work/request0.json
+          echo "took $(( $(date +%s) - start )) s"
+          f=$(ls work/*.mp3 work/*.wav 2>/dev/null | head -1); test -n "$f"
+          ffmpeg -v error -i "$f" -codec:a libmp3lame -q:a 2 "out/$ID.mp3"
+          cp work/request0.json "out/$ID.json"
+          ls -la out
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+          ID: ${{ matrix.id }}
+        run: |
+          tar -C out -cf /tmp/m.tar . && age -r "$AGE_RECIPIENT" -o "music-$ID.tar.age" /tmp/m.tar && rm -rf out work /tmp/m.tar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: music-${{ matrix.id }}
+          path: music-${{ matrix.id }}.tar.age
+          retention-days: 5
