@@ -97,7 +97,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json, os
           s = json.load(open(f"content/bank/{os.environ['ID']}/script.json"))
-          long = "16:9" in s.get("length", "") or s.get("format") == "tale"
+          long = "16:9" in s.get("length", "") or s.get("format") in ("tale", "series")
           print("MODE=" + ("data" if long else "full"))
           if not long:
               print("TTS_SPEED_SCALE=1.08"); print("TTS_GAP=0.15")

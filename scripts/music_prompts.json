@@ -62,5 +62,19 @@
     "key": "D major",
     "seed": 73,
     "caption": "Triumphant emotional fantasy finale, soaring strings, wordless choir pads, glockenspiel and harp sparkles, warm brass swell, magical and heartwarming, stars returning to the sky, no vocals"
+  },
+  "harvest-tension-1": {
+    "series": "harvest-game",
+    "bpm": 100,
+    "key": "D minor",
+    "seed": 81,
+    "caption": "Suspenseful sci-fi game show tension music, pulsing synth bass, ticking clock percussion, eerie alien arpeggios, cinematic build and stabs, dark but playful, no vocals"
+  },
+  "harvest-finale-1": {
+    "series": "harvest-game",
+    "bpm": 96,
+    "key": "C major",
+    "seed": 82,
+    "caption": "Hopeful triumphant sci-fi finale, warm synth pads, soaring strings, big cinematic drums, uplifting heroic sunrise mood, no vocals"
   }
 }
