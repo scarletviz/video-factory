@@ -1,0 +1,74 @@
+name: Convert 3D
+
+# Converts rigged Blender characters (.blend) into GLB files that keep the skeleton and shape keys,
+# so they can be animated in the browser scenes. Models come from a private repo with the read-only
+# token; results are age-encrypted before upload, so nothing readable is published.
+#
+# Needs: secret PRIVATE_READ_TOKEN, variables MODELS_REPO and AGE_RECIPIENT.
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: "Paths inside the models repo, comma-separated (e.g. models/incoming/hero.blend)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check inputs
+        env:
+          FILES: ${{ inputs.files }}
+        run: echo "$FILES" | grep -Eq '^[A-Za-z0-9._/ ,-]+$' || { echo "invalid file list"; exit 1; }
+
+      - uses: actions/checkout@v7
+
+      - name: Fetch private models (not logged)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MODELS_REPO }}
+          token: ${{ secrets.PRIVATE_READ_TOKEN }}
+          path: models-src
+          sparse-checkout: models/incoming
+
+      - name: Install Blender and age
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender age >/dev/null
+          blender --version | head -1
+
+      - name: Convert
+        env:
+          FILES: ${{ inputs.files }}
+        run: |
+          mkdir -p out
+          IFS=',' read -ra LIST <<< "$FILES"
+          for f in "${LIST[@]}"; do
+            f="$(echo "$f" | xargs)"; src="models-src/$f"; name="$(basename "$f")"; base="${name%.*}"
+            test -f "$src" || { echo "missing: $name"; exit 1; }
+            case "$name" in *.blend) ;; *) echo "unsupported: $name"; exit 1 ;; esac
+            blender -b "$src" -P scripts/blend_to_glb.py -- "$PWD/out/$base.glb" "$PWD/out/$base.json" 2>&1 | grep -E "^exported|Error" || true
+            test -f "out/$base.glb" || { echo "conversion failed: $name"; exit 1; }
+            echo "$name -> $base.glb ($(du -h "out/$base.glb" | cut -f1))"
+          done
+          rm -rf models-src
+
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          tar -C out -cf /tmp/models.tar .
+          age -r "$AGE_RECIPIENT" -o models.tar.age /tmp/models.tar
+          rm -rf out /tmp/models.tar
+          ls -la models.tar.age
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: converted-models
+          path: models.tar.age
+          retention-days: 3
