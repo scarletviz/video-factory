@@ -59,7 +59,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq cmake libopenblas-dev >/dev/null
           git clone --recurse-submodules -q https://github.com/ServeurpersoCom/acestep.cpp.git acestep
           cd acestep && git checkout -q "$ACESTEP_SHA" && git submodule update --init --recursive -q
-          ./buildcpu.sh > /dev/null
+          ./buildcpu.sh > build.log 2>&1 || { tail -40 build.log; exit 1; }
           ls build/ace-lm build/ace-synth
       - name: Cache models
         id: mod
@@ -70,9 +70,9 @@ jobs:
       - name: Download models
         if: steps.mod.outputs.cache-hit != 'true'
         run: |
-          pip install -q "huggingface_hub[cli]"
+          pip install -q hf
           for f in vae-BF16.gguf Qwen3-Embedding-0.6B-Q8_0.gguf "$LM" "$DIT"; do
-            huggingface-cli download --quiet Serveurperso/ACE-Step-1.5-GGUF "$f" --local-dir models
+            hf download --quiet Serveurperso/ACE-Step-1.5-GGUF "$f" --local-dir models
           done
           du -sh models
 
