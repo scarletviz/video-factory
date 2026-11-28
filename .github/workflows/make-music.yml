@@ -52,14 +52,16 @@ jobs:
         uses: actions/cache@v6
         with:
           path: acestep
-          key: acestep-cpu-${{ env.ACESTEP_SHA }}
+          key: acestep-cpu-portable-${{ env.ACESTEP_SHA }}
       - name: Build acestep.cpp (CPU + BLAS)
         if: steps.eng.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq cmake libopenblas-dev >/dev/null
           git clone --recurse-submodules -q https://github.com/ServeurpersoCom/acestep.cpp.git acestep
           cd acestep && git checkout -q "$ACESTEP_SHA" && git submodule update --init --recursive -q
-          ./buildcpu.sh > build.log 2>&1 || { tail -40 build.log; exit 1; }
+          # portable build (no -march=native): runners land on different CPU models
+          mkdir -p build && cd build && { cmake .. -DGGML_BLAS=ON -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON > ../build.log 2>&1 && cmake --build . --config Release -j "$(nproc)" >> ../build.log 2>&1; } || { tail -40 ../build.log; exit 1; }
+          cd ..
           ls build/ace-lm build/ace-synth
       - name: Cache models
         id: mod
@@ -90,7 +92,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: acestep
-          key: acestep-cpu-${{ env.ACESTEP_SHA }}
+          key: acestep-cpu-portable-${{ env.ACESTEP_SHA }}
           fail-on-cache-miss: true
       - uses: actions/cache/restore@v6
         with:
