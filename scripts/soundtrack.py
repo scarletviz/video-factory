@@ -148,14 +148,38 @@ def main():
 
     # Music: matched track, EQ dip where the voice lives, ducked under speech, faded in/out.
     music_bus = np.zeros((n, 2), np.float32)
-    mpath, mcredit = music_choice(audio, script.get("series"), ep, dur)
-    if mpath:
-        m = decode(mpath)
+    def looped(path, length):
+        m = decode(path)
         xf = SR
-        while len(m) < n:   # loop with a 1 s crossfade
+        while len(m) < length:   # loop with a 1 s crossfade
             fade = np.linspace(0, 1, xf, dtype=np.float32)[:, None]
             m = np.concatenate([m[:-xf], m[-xf:] * (1 - fade) + m[:xf] * fade, m[xf:]])
-        m = m[:n]
+        return m[:length]
+
+    cues = script.get("music") or []
+    gen_index = {t["id"]: t for t in json.loads((audio / "music" / "generated.json").read_text())} if (audio / "music" / "generated.json").exists() else {}
+    cues = [c for c in cues if c.get("track") in gen_index]
+    mpath = None
+    if cues:   # music follows the story: one track per cue, 2.5 s crossfades at the hand-overs
+        by_index = {l["index"]: l for l in lines}
+        starts = [0.0 if k == 0 else by_index[c["line"]]["start"] - 1.0 for k, c in enumerate(cues)]
+        m = np.zeros((n, 2), np.float32)
+        xf = int(2.5 * SR)
+        for k, c in enumerate(cues):
+            a0 = int(starts[k] * SR); a1 = n if k + 1 == len(cues) else int(starts[k + 1] * SR) + xf
+            seg = looped(audio / "music" / gen_index[c["track"]]["file"], a1 - a0)
+            env_ = np.ones(len(seg), np.float32)
+            if k: env_[:xf] = np.linspace(0, 1, xf)
+            if k + 1 < len(cues): env_[-xf:] = np.linspace(1, 0, xf)
+            m[a0:a1] += seg * env_[:, None]
+        mpath = True
+        names = sorted({c["track"] for c in cues})
+        mcredit = "Music: original tracks " + ", ".join(f'"{x}"' for x in names) + ", made for this channel with ACE-Step 1.5 (MIT)"
+    else:
+        mpath, mcredit = music_choice(audio, script.get("series"), ep, dur)
+        if mpath:
+            m = looped(mpath, n)
+    if mpath:
         m = Pedalboard([HighpassFilter(40), PeakFilter(2500, gain_db=-4.0, q=0.7), HighShelfFilter(9000, gain_db=-2.0)])(m.T.copy(), SR).T
         env = envelope(voice.mean(axis=1))
         gain_db = MUSIC_DB + DUCK_DB * env
