@@ -156,6 +156,9 @@ jobs:
         run: |
           cp "episodes/$ID/script.json" "final/$ID.script.json"
           cp "out/$ID/credits.txt" "final/$ID.credits.txt" 2>/dev/null || true
+          # Timing data for other renderers (e.g. the 3D scene): voice, mix, line timeline, words, mouth shapes.
+          mkdir -p "final/$ID.data"
+          for f in dialogue.wav mix.wav timeline.json transcript.json lipsync.json; do cp "out/$ID/$f" "final/$ID.data/" 2>/dev/null || true; done
           tar -C final -cf "/tmp/$ID.tar" .
           age -r "$AGE_RECIPIENT" -o "$ID.tar.age" "/tmp/$ID.tar"
           rm -rf final "/tmp/$ID.tar" out videos episodes characters catalog voices.json
