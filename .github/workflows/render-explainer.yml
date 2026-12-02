@@ -1,6 +1,7 @@
-name: Render Explainer
+name: Produce Explainer
 
-# Renders long-form explainers (scene engine + finished audio mix) that live in the private content repo.
+# Produces long-form explainers that live in the private content repo: voices (ElevenLabs) and mix when the
+# episode has no mix yet, then compose and render. Each video is age-encrypted before upload.
 # Every episode renders on its own runner in parallel; each finished video is age-encrypted before upload.
 
 on:
@@ -62,18 +63,49 @@ jobs:
             /explainers/${{ matrix.id }}/
             /scripts/explainer/
             /scripts/compose_explainer.mjs
+            /scripts/tts_explainer.py
+            /scripts/mix_explainer.py
+            /music/
+
+      - name: Need voices?
+        id: need
+        run: test -f "work/explainers/$ID/mix.m4a" && echo "voice=no" >> "$GITHUB_OUTPUT" || echo "voice=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch sound effects (not logged)
+        if: steps.need.outputs.voice == 'yes'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.AUDIO_REPO }}
+          token: ${{ secrets.PRIVATE_READ_TOKEN }}
+          path: audio
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sfx-kit/
 
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
       - name: Install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg age fonts-noto-core >/dev/null
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg age fonts-noto-core python3 >/dev/null
 
       - uses: actions/cache@v6
         with:
           path: ~/.cache/hyperframes
           key: hyperframes-0.9.107-${{ runner.os }}
+
+      - name: Voices and mix
+        if: steps.need.outputs.voice == 'yes'
+        working-directory: work
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          SFX_KIT: ${{ github.workspace }}/audio/sfx-kit
+        run: |
+          python3 scripts/tts_explainer.py "explainers/$ID" > /tmp/tts.log 2>&1 || { tail -3 /tmp/tts.log | sed 's/sk_[A-Za-z0-9]*/[key]/g'; exit 1; }
+          tail -1 /tmp/tts.log
+          python3 scripts/mix_explainer.py "explainers/$ID" --music "explainers/$ID/music.json" | tail -1
+          ffmpeg -v error -y -i "explainers/$ID/mix.wav" -c:a aac -b:a 256k "explainers/$ID/mix.m4a"
+          mkdir -p "$GITHUB_WORKSPACE/audio-out" && tar -cf "$GITHUB_WORKSPACE/audio-out/$ID-audio.tar" -C "explainers/$ID" mix.m4a timing.json voice
 
       - name: Compose
         working-directory: work
@@ -95,11 +127,15 @@ jobs:
         run: |
           test -n "$AGE_RECIPIENT" || { echo "AGE_RECIPIENT not set"; exit 1; }
           age -r "$AGE_RECIPIENT" -o "$ID.mp4.age" "final/$ID.mp4"
-          rm -rf final work
+          if [ -f "audio-out/$ID-audio.tar" ]; then age -r "$AGE_RECIPIENT" -o "$ID-audio.tar.age" "audio-out/$ID-audio.tar"; fi
+          rm -rf final work audio audio-out
           ls -la "$ID.mp4.age"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.id }}
-          path: ${{ matrix.id }}.mp4.age
+          path: |
+            ${{ matrix.id }}.mp4.age
+            ${{ matrix.id }}-audio.tar.age
+          if-no-files-found: warn
           retention-days: 7
