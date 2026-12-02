@@ -1,0 +1,105 @@
+name: Render Explainer
+
+# Renders long-form explainers (scene engine + finished audio mix) that live in the private content repo.
+# Every episode renders on its own runner in parallel; each finished video is age-encrypted before upload.
+
+on:
+  workflow_dispatch:
+    inputs:
+      explainers:
+        description: "Explainer folders under explainers/, comma-separated (e.g. ua-01-karma,ua-02-conway)"
+        required: true
+      theme:
+        description: "Visual theme: paper, newsprint, blueprint or dusk"
+        required: true
+        default: blueprint
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - id: ids
+        env:
+          LIST: ${{ inputs.explainers }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          ids = [e.strip() for e in os.environ["LIST"].split(",") if e.strip()]
+          if not ids or any(not re.fullmatch(r"[A-Za-z0-9._-]+", e) for e in ids):
+              raise SystemExit("invalid explainer ids")
+          if os.environ["THEME"] not in ("paper", "newsprint", "blueprint", "dusk"):
+              raise SystemExit("invalid theme")
+          print("ids=" + json.dumps(ids))
+          PY
+
+  render:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        id: ${{ fromJSON(needs.plan.outputs.ids) }}
+    env:
+      ID: ${{ matrix.id }}
+      THEME: ${{ inputs.theme }}
+    steps:
+      - name: Fetch private content (not logged)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.CONTENT_REPO }}
+          token: ${{ secrets.PRIVATE_READ_TOKEN }}
+          path: work
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /explainers/${{ matrix.id }}/
+            /scripts/explainer/
+            /scripts/compose_explainer.mjs
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg age fonts-noto-core >/dev/null
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/hyperframes
+          key: hyperframes-0.9.107-${{ runner.os }}
+
+      - name: Compose
+        working-directory: work
+        run: |
+          test -f "explainers/$ID/script.json" || { echo "explainer not found"; exit 1; }
+          node scripts/compose_explainer.mjs "explainers/$ID" --theme "$THEME" --out "videos/$ID"
+
+      - name: Render
+        working-directory: work
+        run: |
+          npx --yes hyperframes@0.9.107 browser ensure > /dev/null 2>&1 || true
+          mkdir -p "$GITHUB_WORKSPACE/final"
+          npx --yes hyperframes@0.9.107 render "videos/$ID" -o "$GITHUB_WORKSPACE/final/$ID.mp4" -q looks --quiet > /dev/null 2>&1 || { echo "render failed"; exit 1; }
+          ls -la "$GITHUB_WORKSPACE/final"
+
+      - name: Encrypt
+        env:
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          test -n "$AGE_RECIPIENT" || { echo "AGE_RECIPIENT not set"; exit 1; }
+          age -r "$AGE_RECIPIENT" -o "$ID.mp4.age" "final/$ID.mp4"
+          rm -rf final work
+          ls -la "$ID.mp4.age"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.id }}
+          path: ${{ matrix.id }}.mp4.age
+          retention-days: 7
