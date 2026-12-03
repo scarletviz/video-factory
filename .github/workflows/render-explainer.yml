@@ -14,6 +14,10 @@ on:
         description: "Visual theme: paper, newsprint, blueprint or dusk"
         required: true
         default: blueprint
+      mode:
+        description: "video = the full episode; shorts = vertical Shorts listed in the episode's shorts.json (reuses its mix)"
+        required: true
+        default: video
 
 permissions:
   contents: read
@@ -28,6 +32,7 @@ jobs:
         env:
           LIST: ${{ inputs.explainers }}
           THEME: ${{ inputs.theme }}
+          MODE: ${{ inputs.mode }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, re
@@ -36,6 +41,8 @@ jobs:
               raise SystemExit("invalid explainer ids")
           if os.environ["THEME"] not in ("paper", "newsprint", "blueprint", "dusk"):
               raise SystemExit("invalid theme")
+          if os.environ["MODE"] not in ("video", "shorts"):
+              raise SystemExit("invalid mode")
           print("ids=" + json.dumps(ids))
           PY
 
@@ -51,6 +58,7 @@ jobs:
     env:
       ID: ${{ matrix.id }}
       THEME: ${{ inputs.theme }}
+      MODE: ${{ inputs.mode }}
     steps:
       - name: Fetch private content (not logged)
         uses: actions/checkout@v7
@@ -108,18 +116,39 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/audio-out" && tar -cf "$GITHUB_WORKSPACE/audio-out/$ID-audio.tar" -C "explainers/$ID" mix.m4a timing.json voice
 
       - name: Compose
+        if: env.MODE == 'video'
         working-directory: work
         run: |
           test -f "explainers/$ID/script.json" || { echo "explainer not found"; exit 1; }
           node scripts/compose_explainer.mjs "explainers/$ID" --theme "$THEME" --out "videos/$ID"
 
       - name: Render
+        if: env.MODE == 'video'
         working-directory: work
         run: |
           npx --yes hyperframes@0.9.107 browser ensure > /dev/null 2>&1 || true
           mkdir -p "$GITHUB_WORKSPACE/final"
           npx --yes hyperframes@0.9.107 render "videos/$ID" -o "$GITHUB_WORKSPACE/final/$ID.mp4" -q looks --quiet > /dev/null 2>&1 || { echo "render failed"; exit 1; }
           ls -la "$GITHUB_WORKSPACE/final"
+
+      - name: Compose and render Shorts
+        if: env.MODE == 'shorts'
+        working-directory: work
+        run: |
+          test -f "explainers/$ID/shorts.json" || { echo "no shorts.json"; exit 1; }
+          npx --yes hyperframes@0.9.107 browser ensure > /dev/null 2>&1 || true
+          mkdir -p "$GITHUB_WORKSPACE/final/$ID-shorts"
+          python3 - <<'PY' > /tmp/shorts.tsv
+          import json, os
+          for s in json.load(open(f"explainers/{os.environ['ID']}/shorts.json")):
+              print("\t".join([s["id"], s["range"], s["hook"], s.get("cta", "Full episode on the channel")]))
+          PY
+          while IFS=$'\t' read -r SID RANGE HOOK CTA; do
+            node scripts/compose_explainer.mjs "explainers/$ID" --theme "$THEME" --short "$RANGE" --hook "$HOOK" --cta "$CTA" --out "videos/$SID" > /dev/null
+            npx --yes hyperframes@0.9.107 render "videos/$SID" -o "$GITHUB_WORKSPACE/final/$ID-shorts/$SID.mp4" -q looks --quiet > /dev/null 2>&1 || { echo "render failed: $SID"; exit 1; }
+            echo "rendered $SID"
+          done < /tmp/shorts.tsv
+          tar -cf "$GITHUB_WORKSPACE/final/$ID.mp4" -C "$GITHUB_WORKSPACE/final" "$ID-shorts"
 
       - name: Encrypt
         env:
