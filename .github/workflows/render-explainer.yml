@@ -11,7 +11,7 @@ on:
         description: "Explainer folders under explainers/, comma-separated (e.g. ua-01-karma,ua-02-conway)"
         required: true
       theme:
-        description: "Visual theme: paper, newsprint, blueprint or dusk"
+        description: "Visual theme: paper, newsprint, blueprint, dusk or neon"
         required: true
         default: blueprint
       mode:
@@ -39,7 +39,7 @@ jobs:
           ids = [e.strip() for e in os.environ["LIST"].split(",") if e.strip()]
           if not ids or any(not re.fullmatch(r"[A-Za-z0-9._-]+", e) for e in ids):
               raise SystemExit("invalid explainer ids")
-          if os.environ["THEME"] not in ("paper", "newsprint", "blueprint", "dusk"):
+          if os.environ["THEME"] not in ("paper", "newsprint", "blueprint", "dusk", "neon"):
               raise SystemExit("invalid theme")
           if os.environ["MODE"] not in ("video", "shorts"):
               raise SystemExit("invalid mode")
@@ -95,7 +95,7 @@ jobs:
           node-version: "22"
 
       - name: Install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg age fonts-noto-core python3 >/dev/null
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg age fonts-noto-core fonts-noto-color-emoji python3 >/dev/null
 
       - uses: actions/cache@v6
         with:
